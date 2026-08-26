@@ -33,5 +33,17 @@ void arm_wake();
 void start_wake();
 void stop_wake();
 
+// Persist the captured MAC + payload to flash (NVS) so they survive a reboot.
+// Implemented with the ESP-IDF NVS API directly (independent of ESPHome's
+// `globals: restore_value` mechanism, which has proven unreliable here).
+void save_capture(const std::string &mac_str, const std::string &payload_hex);
+
+// Load a previously captured MAC + payload from flash (NVS). Returns true if
+// both were found; leaves the strings untouched (still empty) otherwise.
+bool load_capture(std::string &mac_str, std::string &payload_hex);
+
+// Erase any captured MAC + payload from flash (NVS).
+void clear_capture();
+
 }  // namespace switch2
 }  // namespace esphome
