@@ -99,7 +99,10 @@ esp32_ble_tracker:
 
                     id(wake_status).publish_state("Captured Joy-Con - rebooting to apply MAC");
                     id(capture_mode).turn_off();
-
+                    
+                    ESP_LOGI("BLE_CAPTURE", "Syncing preferences to flash before reboot...");
+                    global_preferences->sync();
+                    
                     // Reboot so on_boot applies the new MAC to the radio.
                     ESP_LOGI("BLE_CAPTURE", "Rebooting to apply hardware MAC...");
                     delay(500);
@@ -214,6 +217,7 @@ button:
           id(saved_joycon_mac) = "";
           id(wake_status).publish_state("Data cleared - rebooting to restore real MAC");
           ESP_LOGI("CLEAR", "Cleared. Rebooting to drop the spoofed MAC...");
+          global_preferences->sync();
       # Reboot so on_boot skips spoofing and the real hardware MAC returns.
       - delay: 500ms
       - lambda: 'esp_restart();'
