@@ -30,13 +30,20 @@ esphome:
     name: "sickyj.switch2_wake_beacon"
     version: "2.5.0"
   on_boot:
-    # Early: apply the saved MAC, and build the wake advert once so it isn't
-    # rebuilt on every wake / every burst. Both live in the switch2 external
-    # component (its .cpp includes <esp_mac.h>), so no local header is needed.
+    # Early: load any saved capture from NVS (see components/switch2/switch2.cpp -
+    # this bypasses ESPHome's `globals: restore_value`, which proved unreliable),
+    # apply the saved MAC, and build the wake advert once so it isn't rebuilt on
+    # every wake / every burst.
     - priority: 250
       then:
         - lambda: |-
-            ESP_LOGW("BOOT_DIAG", "Restored MAC='%s' (len=%d), Payload len=%d", id(saved_joycon_mac).c_str(), id(saved_joycon_mac).length(), id(saved_nintendo_payload).length());
+            std::string restored_mac, restored_payload;
+            bool found = esphome::switch2::load_capture(restored_mac, restored_payload);
+            ESP_LOGW("BOOT_DIAG", "load_capture found=%d MAC='%s' (len=%d), Payload len=%d",
+                     found, restored_mac.c_str(), (int) restored_mac.length(),
+                     (int) restored_payload.length());
+            id(saved_joycon_mac) = restored_mac;
+            id(saved_nintendo_payload) = restored_payload;
             esphome::switch2::spoof_bt_mac(id(saved_joycon_mac));
             esphome::switch2::prepare_wake_adv(id(saved_nintendo_payload), ${wake_flag_byte});
     # Late: if nothing is saved yet, start capturing automatically so first-time
@@ -64,14 +71,10 @@ esp32_ble:
 globals:
   - id: saved_nintendo_payload
     type: std::string
-    restore_value: yes
     initial_value: '""'
-    update_interval: 100ms
   - id: saved_joycon_mac
     type: std::string
-    restore_value: yes
     initial_value: '""'
-    update_interval: 100ms
 
 esp32_ble_tracker:
   scan_parameters:
@@ -102,11 +105,11 @@ esp32_ble_tracker:
 
                     id(wake_status).publish_state("Captured Joy-Con - rebooting to apply MAC");
                     id(capture_mode).turn_off();
-                    
-                    delay(150);
-                    ESP_LOGI("BLE_CAPTURE", "Syncing preferences to flash before reboot...");
-                    global_preferences->sync();
-                    
+
+                    // Persist directly via NVS (see components/switch2/switch2.cpp) -
+                    // independent of ESPHome's globals restore mechanism.
+                    esphome::switch2::save_capture(x.address_str(), clean_hex);
+
                     // Reboot so on_boot applies the new MAC to the radio.
                     ESP_LOGI("BLE_CAPTURE", "Rebooting to apply hardware MAC...");
                     delay(500);
@@ -221,9 +224,7 @@ button:
           id(saved_joycon_mac) = "";
           id(wake_status).publish_state("Data cleared - rebooting to restore real MAC");
           ESP_LOGI("CLEAR", "Cleared. Rebooting to drop the spoofed MAC...");
-      - delay: 150ms
-      - lambda:  |-
-          global_preferences->sync();
+          esphome::switch2::clear_capture();
       # Reboot so on_boot skips spoofing and the real hardware MAC returns.
       - delay: 500ms
       - lambda: 'esp_restart();'
