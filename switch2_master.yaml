@@ -65,10 +65,12 @@ globals:
     type: std::string
     restore_value: yes
     initial_value: '""'
+    update_interval: 100ms
   - id: saved_joycon_mac
     type: std::string
     restore_value: yes
     initial_value: '""'
+    update_interval: 100ms
 
 esp32_ble_tracker:
   scan_parameters:
@@ -100,6 +102,7 @@ esp32_ble_tracker:
                     id(wake_status).publish_state("Captured Joy-Con - rebooting to apply MAC");
                     id(capture_mode).turn_off();
                     
+                    delay(150);
                     ESP_LOGI("BLE_CAPTURE", "Syncing preferences to flash before reboot...");
                     global_preferences->sync();
                     
@@ -217,6 +220,8 @@ button:
           id(saved_joycon_mac) = "";
           id(wake_status).publish_state("Data cleared - rebooting to restore real MAC");
           ESP_LOGI("CLEAR", "Cleared. Rebooting to drop the spoofed MAC...");
+      - delay: 150ms
+      - lambda:  |-
           global_preferences->sync();
       # Reboot so on_boot skips spoofing and the real hardware MAC returns.
       - delay: 500ms
