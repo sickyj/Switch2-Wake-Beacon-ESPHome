@@ -36,6 +36,7 @@ esphome:
     - priority: 250
       then:
         - lambda: |-
+            ESP_LOGW("BOOT_DIAG", "Restored MAC='%s' (len=%d), Payload len=%d", id(saved_joycon_mac).c_str(), id(saved_joycon_mac).length(), id(saved_nintendo_payload).length());
             esphome::switch2::spoof_bt_mac(id(saved_joycon_mac));
             esphome::switch2::prepare_wake_adv(id(saved_nintendo_payload), ${wake_flag_byte});
     # Late: if nothing is saved yet, start capturing automatically so first-time
