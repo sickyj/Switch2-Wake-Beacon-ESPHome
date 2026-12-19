@@ -14,8 +14,14 @@ concurrency:
 
 jobs:
   compile:
-    name: esphome compile (ESP-IDF)
+    name: esphome compile (ESP-IDF, ${{ matrix.esphome }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # latest + the last release before the Action/Condition API change (2025.11),
+        # so both sides of the compatibility shim in automation.h get compiled.
+        esphome: ["esphome", "esphome==2025.10.0"]
     steps:
       - uses: actions/checkout@v4
 
@@ -24,7 +30,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install ESPHome
-        run: pip install esphome
+        run: pip install "${{ matrix.esphome }}"
 
       - name: Validate example base config (esp-home.yaml)
         # Point the version refs at this branch so the example is validated

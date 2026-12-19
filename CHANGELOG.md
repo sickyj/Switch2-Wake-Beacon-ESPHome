@@ -19,10 +19,15 @@ See the [GitHub releases](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/
   validates the saved MAC/payload on load (hex‑checked, exact length).
 - **Clear Saved Data** also uses `safe_reboot()`, so the wipe is guaranteed to stick.
 - Capture Mode's state follows the component, so it turns itself off on capture or timeout.
+- **Native automations:** actions `switch2.wake`, `switch2.start_capture`, `switch2.stop_capture`,
+  `switch2.clear`; conditions `switch2.is_ready`, `switch2.is_capturing`; triggers `on_wake_start`,
+  `on_wake_sent`, `on_capture` (with `mac`) and `on_capture_timeout`. The package uses them itself.
+- **Tunable wake timing:** new `burst_duration`, `burst_gap`, `adv_interval_min` and
+  `adv_interval_max` substitutions (defaults match v2: 700 ms, 150 ms, 20–40 ms).
 - Docs: triggering the wake over HTTP (`web_server`) without Home Assistant.
 - **Breaking (custom configs only):** the `switch2::spoof_bt_mac()`/`prepare_wake_adv()`/
-  `arm_wake()` free functions and the `saved_*` globals are gone; call
-  `id(switch2_beacon).wake()` etc. instead. Configs that just import the package need no changes.
+  `arm_wake()` free functions and the `saved_*` globals are gone; use the
+  `switch2.*` actions (or `id(switch2_beacon).wake()` etc.) instead. Configs that just import the package need no changes.
 
 ## [2.5.0](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/releases/tag/v2.5.0)
 - **Docs compliance / no more `secrets.yaml`.** ESPHome forbids `!secret` in remote packages,

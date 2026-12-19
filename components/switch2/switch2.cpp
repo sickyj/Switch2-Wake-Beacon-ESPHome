@@ -31,8 +31,8 @@ static const char *const TIMEOUT_BURST = "burst";
 static const char *const TIMEOUT_REBOOT = "reboot";
 
 static esp_ble_adv_params_t adv_params = {
-    .adv_int_min = 0x0020,  // 20 ms
-    .adv_int_max = 0x0040,  // 40 ms
+    .adv_int_min = 0x0020,  // overwritten from config in wake()
+    .adv_int_max = 0x0040,
     .adv_type = ADV_TYPE_NONCONN_IND,
     // PUBLIC: the controller already wears the Joy-Con MAC (spoofed in setup()).
     .own_addr_type = BLE_ADDR_TYPE_PUBLIC,
@@ -119,6 +119,8 @@ void Switch2Beacon::dump_config() {
   ESP_LOGCONFIG(TAG, "  Wake flag: 0x%02X", this->wake_flag_);
   ESP_LOGCONFIG(TAG, "  Bursts: %u x %" PRIu32 " ms (gap %" PRIu32 " ms)", this->bursts_, this->burst_duration_,
                 this->burst_gap_);
+  ESP_LOGCONFIG(TAG, "  Advertising interval: %.2f-%.2f ms", this->adv_interval_min_ * 0.625f,
+                this->adv_interval_max_ * 0.625f);
   ESP_LOGCONFIG(TAG, "  Capture timeout: %" PRIu32 " ms, auto capture: %s", this->capture_timeout_,
                 YESNO(this->auto_capture_));
   ESP_LOGCONFIG(TAG, "  Saved Joy-Con: %s", this->has_capture_ ? this->get_mac_str().c_str() : "none");
@@ -144,8 +146,12 @@ void Switch2Beacon::wake() {
     this->publish_status_("Wake failed - BLE error");
     return;
   }
+  adv_params.adv_int_min = this->adv_interval_min_;
+  adv_params.adv_int_max = this->adv_interval_max_;
   this->waking_ = true;
   ESP_LOGI(TAG, "Broadcasting Switch 2 wake beacon.");
+  for (auto *t : this->wake_start_triggers_)
+    t->trigger();
   this->publish_status_("Broadcasting wake beacon...");
   // Give the controller a moment to take the advert data before the first burst.
   this->set_timeout(TIMEOUT_BURST, 20, [this]() { this->burst_(this->bursts_); });
@@ -156,6 +162,8 @@ void Switch2Beacon::burst_(uint8_t remaining) {
     this->waking_ = false;
     ESP_LOGI(TAG, "Wake beacon finished.");
     this->publish_status_("Wake beacon sent");
+    for (auto *t : this->wake_sent_triggers_)
+      t->trigger();
     return;
   }
   esp_err_t err = esp_ble_gap_start_advertising(&adv_params);
@@ -180,6 +188,8 @@ void Switch2Beacon::start_capture() {
     this->capturing_ = false;
     ESP_LOGW(TAG, "Capture timed out - no Joy-Con found.");
     this->publish_status_("Capture timed out - no Joy-Con found");
+    for (auto *t : this->capture_timeout_triggers_)
+      t->trigger();
   });
 }
 
@@ -216,6 +226,9 @@ void Switch2Beacon::handle_capture_(const std::array<uint8_t, 6> &mac, const uin
   if (addr_type != BLE_ADDR_TYPE_PUBLIC)
     ESP_LOGW(TAG, "This advert used a non-public address; the beacon replays it as public, which may not wake "
                   "the console.");
+
+  for (auto *t : this->capture_triggers_)
+    t->trigger(mac_str);
 
   if (!this->save_()) {
     this->publish_status_("Captured, but saving failed - see logs");

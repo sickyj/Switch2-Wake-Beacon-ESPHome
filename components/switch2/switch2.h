@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
@@ -11,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace esphome {
 namespace switch2 {
@@ -39,11 +41,22 @@ class Switch2Beacon : public Component {
   void set_burst_duration(uint32_t ms) { this->burst_duration_ = ms; }
   void set_burst_gap(uint32_t ms) { this->burst_gap_ = ms; }
   void set_capture_timeout(uint32_t ms) { this->capture_timeout_ = ms; }
+  /// Advertising interval in 0.625 ms units (BLE spec range 0x0020-0x4000).
+  void set_adv_interval(uint16_t min, uint16_t max) {
+    this->adv_interval_min_ = min;
+    this->adv_interval_max_ = max;
+  }
   void set_auto_capture(bool auto_capture) { this->auto_capture_ = auto_capture; }
   void set_legacy_keys(uint32_t mac_key, uint32_t payload_key) {
     this->legacy_mac_key_ = mac_key;
     this->legacy_payload_key_ = payload_key;
   }
+  // --- automation triggers (see on_capture etc. in __init__.py) ---
+  void add_on_capture_trigger(Trigger<std::string> *t) { this->capture_triggers_.push_back(t); }
+  void add_on_capture_timeout_trigger(Trigger<> *t) { this->capture_timeout_triggers_.push_back(t); }
+  void add_on_wake_start_trigger(Trigger<> *t) { this->wake_start_triggers_.push_back(t); }
+  void add_on_wake_sent_trigger(Trigger<> *t) { this->wake_sent_triggers_.push_back(t); }
+
 #ifdef USE_TEXT_SENSOR
   void set_status_sensor(text_sensor::TextSensor *sensor) { this->status_sensor_ = sensor; }
 #endif
@@ -106,12 +119,19 @@ class Switch2Beacon : public Component {
   uint32_t burst_duration_{700};
   uint32_t burst_gap_{150};
   uint32_t capture_timeout_{60000};
+  uint16_t adv_interval_min_{0x0020};  // 20 ms
+  uint16_t adv_interval_max_{0x0040};  // 40 ms
   bool auto_capture_{true};
   uint32_t legacy_mac_key_{0};
   uint32_t legacy_payload_key_{0};
 #ifdef USE_TEXT_SENSOR
   text_sensor::TextSensor *status_sensor_{nullptr};
 #endif
+
+  std::vector<Trigger<std::string> *> capture_triggers_;
+  std::vector<Trigger<> *> capture_timeout_triggers_;
+  std::vector<Trigger<> *> wake_start_triggers_;
+  std::vector<Trigger<> *> wake_sent_triggers_;
 
   // saved identity
   std::array<uint8_t, 6> mac_{};

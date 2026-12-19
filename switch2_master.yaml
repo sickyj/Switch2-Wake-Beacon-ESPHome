@@ -11,6 +11,12 @@
 substitutions:
   wake_flag_byte: "0x81"    # byte 16: the wake-trigger flag
   wake_bursts: "3"          # number of advertisement bursts sent per wake
+  burst_duration: "700ms"   # how long each burst advertises
+  burst_gap: "150ms"        # pause between bursts
+  # Advert spacing within a burst (BLE allows 20ms-10.24s). Shorter = more
+  # packets per burst; try "20ms"/"20ms" if wakes are flaky at a distance.
+  adv_interval_min: "20ms"
+  adv_interval_max: "40ms"
   capture_timeout: "60s"    # auto-disable Capture Mode after this long
   # BLE scan mode. "false" = passive (lower power). If capture never triggers,
   # your Joy-Con may only expose its data in a scan response - try "true".
@@ -47,13 +53,22 @@ esp32_ble_tracker:
     - then:
         - lambda: 'id(switch2_beacon).on_advertisement(x);'
 
-# The beacon itself. Loads the saved Joy-Con, spoofs the BT MAC before the BLE
+# The beacon itself. Add your own automations from your base config, e.g.
+#   switch2:
+#     on_wake_sent:
+#       - logger.log: "Woke the Switch"
+# (actions: switch2.wake / start_capture / stop_capture / clear;
+#  conditions: switch2.is_ready / is_capturing.) Loads the saved Joy-Con, spoofs the BT MAC before the BLE
 # stack starts, and starts capture on first boot. Source comes from
 # external_components in your base config.
 switch2:
   id: switch2_beacon
   wake_flag: ${wake_flag_byte}
   wake_bursts: ${wake_bursts}
+  burst_duration: ${burst_duration}
+  burst_gap: ${burst_gap}
+  advertising_interval_min: ${adv_interval_min}
+  advertising_interval_max: ${adv_interval_max}
   capture_timeout: ${capture_timeout}
   auto_capture: ${auto_capture}
   status: wake_status
@@ -78,9 +93,9 @@ switch:
     # State follows the component, so it switches itself off on capture or timeout.
     lambda: 'return id(switch2_beacon).is_capturing();'
     turn_on_action:
-      - lambda: 'id(switch2_beacon).start_capture();'
+      - switch2.start_capture: switch2_beacon
     turn_off_action:
-      - lambda: 'id(switch2_beacon).stop_capture();'
+      - switch2.stop_capture: switch2_beacon
 
 text_sensor:
   # Human-readable status of the last action - kept visible as useful feedback.
@@ -116,7 +131,7 @@ button:
     id: wake_switch
     icon: "mdi:nintendo-switch"
     on_press:
-      - lambda: 'id(switch2_beacon).wake();'
+      - switch2.wake: switch2_beacon
 
   - platform: template
     name: "Clear Saved Data"
@@ -126,7 +141,7 @@ button:
     disabled_by_default: ${hide_advanced}
     on_press:
       # Wipes storage and reboots so the factory BT MAC comes back.
-      - lambda: 'id(switch2_beacon).clear();'
+      - switch2.clear: switch2_beacon
 
   # Boot-time MAC spoofing makes a reboot button genuinely useful.
   - platform: restart

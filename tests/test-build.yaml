@@ -25,3 +25,30 @@ captive_portal:
 improv_serial:
 packages:
   switch2_wake: !include ../switch2_master.yaml
+
+# Exercise the automation API (triggers, actions, conditions) so CI compiles it.
+switch2:
+  on_capture:
+    - logger.log:
+        format: "Captured %s"
+        args: ['mac.c_str()']
+  on_capture_timeout:
+    - logger.log: "Capture timed out"
+  on_wake_start:
+    - logger.log: "Wake starting"
+  on_wake_sent:
+    - if:
+        condition:
+          switch2.is_ready: switch2_beacon
+        then:
+          - logger.log: "Wake sent"
+
+interval:
+  - interval: 1h
+    then:
+      - if:
+          condition:
+            not:
+              switch2.is_capturing: switch2_beacon
+          then:
+            - switch2.wake: switch2_beacon
