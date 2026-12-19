@@ -3,7 +3,7 @@ import inspect
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import text_sensor
+from esphome.components import esp32_ble_tracker, text_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_TRIGGER_ID
 
@@ -18,6 +18,7 @@ CONF_ADV_INTERVAL_MIN = "advertising_interval_min"
 CONF_ADV_INTERVAL_MAX = "advertising_interval_max"
 CONF_CAPTURE_TIMEOUT = "capture_timeout"
 CONF_AUTO_CAPTURE = "auto_capture"
+CONF_SCAN_ONLY_WHEN_CAPTURING = "scan_only_when_capturing"
 CONF_STATUS = "status"
 CONF_ON_CAPTURE = "on_capture"
 CONF_ON_CAPTURE_TIMEOUT = "on_capture_timeout"
@@ -90,6 +91,11 @@ CONFIG_SCHEMA = cv.All(
                 CONF_CAPTURE_TIMEOUT, default="60s"
             ): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_AUTO_CAPTURE, default=True): cv.boolean,
+            # Off if the board also runs bluetooth_proxy or other BLE trackers.
+            cv.Optional(CONF_SCAN_ONLY_WHEN_CAPTURING, default=True): cv.boolean,
+            cv.GenerateID(esp32_ble_tracker.CONF_ESP32_BLE_ID): cv.use_id(
+                esp32_ble_tracker.ESP32BLETracker
+            ),
             cv.Optional(CONF_STATUS): cv.use_id(text_sensor.TextSensor),
             cv.Optional(CONF_ON_CAPTURE): _trigger(CaptureTrigger),
             cv.Optional(CONF_ON_CAPTURE_TIMEOUT): _trigger(CaptureTimeoutTrigger),
@@ -126,6 +132,9 @@ async def to_code(config):
     )
     cg.add(var.set_capture_timeout(config[CONF_CAPTURE_TIMEOUT]))
     cg.add(var.set_auto_capture(config[CONF_AUTO_CAPTURE]))
+    cg.add(var.set_scan_on_demand(config[CONF_SCAN_ONLY_WHEN_CAPTURING]))
+    tracker = await cg.get_variable(config[esp32_ble_tracker.CONF_ESP32_BLE_ID])
+    cg.add(var.set_tracker(tracker))
     cg.add(var.set_legacy_keys(*(_legacy_key(i) for i in LEGACY_GLOBAL_IDS)))
 
     if CONF_STATUS in config:

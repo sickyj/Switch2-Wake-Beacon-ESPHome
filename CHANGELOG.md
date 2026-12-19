@@ -22,6 +22,9 @@ See the [GitHub releases](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/
 - **Native automations:** actions `switch2.wake`, `switch2.start_capture`, `switch2.stop_capture`,
   `switch2.clear`; conditions `switch2.is_ready`, `switch2.is_capturing`; triggers `on_wake_start`,
   `on_wake_sent`, `on_capture` (with `mac`) and `on_capture_timeout`. The package uses them itself.
+- **BLE scanning only while capturing** (`scan_only_when_capturing`, default on). The tracker
+  previously scanned non-stop although only capture needs it; on the classic ESP32 that
+  time-shares the one radio with Wi‑Fi. Turn it off if the board also runs `bluetooth_proxy`.
 - **Tunable wake timing:** new `burst_duration`, `burst_gap`, `adv_interval_min` and
   `adv_interval_max` substitutions (defaults match v2: 700 ms, 150 ms, 20–40 ms).
 - Docs: triggering the wake over HTTP (`web_server`) without Home Assistant.

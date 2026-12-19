@@ -1,5 +1,6 @@
 #include "switch2.h"
 
+#include "esphome/components/esp32_ble/ble.h"
 #include "esphome/core/application.h"
 #include "esphome/core/preferences.h"
 
@@ -29,6 +30,7 @@ static constexpr size_t LEGACY_GLOBAL_STRING_SIZE = 64;
 static const char *const TIMEOUT_CAPTURE = "capture";
 static const char *const TIMEOUT_BURST = "burst";
 static const char *const TIMEOUT_REBOOT = "reboot";
+static const char *const TIMEOUT_SCAN_STOP = "scan_stop";
 
 static esp_ble_adv_params_t adv_params = {
     .adv_int_min = 0x0020,  // overwritten from config in wake()
@@ -94,6 +96,12 @@ static std::string nvs_read_str(nvs_handle_t handle, const char *key) {
 // Component
 
 void Switch2Beacon::setup() {
+  // The tracker is built with continuous scanning on; when scanning on demand, turn that off
+  // before it gets a chance to start (it starts in loop(), once the BLE stack is up).
+  // start_capture() below turns it back on if this boot captures.
+  if (this->scan_on_demand_ && this->tracker_ != nullptr)
+    this->tracker_->set_scan_continuous(false);
+
   if (this->load_() || this->load_legacy_()) {
     this->has_capture_ = true;
     this->build_adv_();
@@ -123,6 +131,7 @@ void Switch2Beacon::dump_config() {
                 this->adv_interval_max_ * 0.625f);
   ESP_LOGCONFIG(TAG, "  Capture timeout: %" PRIu32 " ms, auto capture: %s", this->capture_timeout_,
                 YESNO(this->auto_capture_));
+  ESP_LOGCONFIG(TAG, "  BLE scanning: %s", this->scan_on_demand_ ? "only while capturing" : "left to esp32_ble_tracker");
   ESP_LOGCONFIG(TAG, "  Saved Joy-Con: %s", this->has_capture_ ? this->get_mac_str().c_str() : "none");
   ESP_LOGCONFIG(TAG, "  MAC spoofed: %s", YESNO(this->mac_spoofed_));
 }
@@ -180,12 +189,14 @@ void Switch2Beacon::start_capture() {
   if (this->rebooting_)
     return;
   this->capturing_ = true;
+  this->start_scanning_();
   ESP_LOGI(TAG, "Capture mode on - hold Home on the Joy-Con.");
   this->publish_status_("Capture Mode ON - hold Home on the Joy-Con...");
   this->set_timeout(TIMEOUT_CAPTURE, this->capture_timeout_, [this]() {
     if (!this->capturing_)
       return;
     this->capturing_ = false;
+    this->stop_scanning_();
     ESP_LOGW(TAG, "Capture timed out - no Joy-Con found.");
     this->publish_status_("Capture timed out - no Joy-Con found");
     for (auto *t : this->capture_timeout_triggers_)
@@ -198,12 +209,14 @@ void Switch2Beacon::stop_capture() {
     return;
   this->capturing_ = false;
   this->cancel_timeout(TIMEOUT_CAPTURE);
+  this->stop_scanning_();
   this->publish_status_("Capture cancelled");
 }
 
 void Switch2Beacon::clear() {
   this->capturing_ = false;
   this->cancel_timeout(TIMEOUT_CAPTURE);
+  this->stop_scanning_();
   this->erase_();
   this->has_capture_ = false;
   this->rebooting_ = true;
@@ -215,6 +228,7 @@ void Switch2Beacon::clear() {
 void Switch2Beacon::handle_capture_(const std::array<uint8_t, 6> &mac, const uint8_t *payload, uint8_t addr_type) {
   this->capturing_ = false;
   this->cancel_timeout(TIMEOUT_CAPTURE);
+  this->stop_scanning_();
   this->mac_ = mac;
   memcpy(this->payload_.data(), payload, PAYLOAD_LEN);
   this->has_capture_ = true;
@@ -239,6 +253,43 @@ void Switch2Beacon::handle_capture_(const std::array<uint8_t, 6> &mac, const uin
   this->rebooting_ = true;
   this->publish_status_("Captured Joy-Con - rebooting to apply MAC");
   this->set_timeout(TIMEOUT_REBOOT, 500, []() { App.safe_reboot(); });
+}
+
+// ---------------------------------------------------------------------------
+// scanning
+
+void Switch2Beacon::start_scanning_() {
+  if (!this->scan_on_demand_ || this->tracker_ == nullptr)
+    return;
+  this->cancel_timeout(TIMEOUT_SCAN_STOP);
+  // With continuous on, the tracker starts (or restarts) the scan itself as soon as it's idle and
+  // the BLE stack is up, which covers boot-time capture. Kick it now only if it can start now.
+  this->tracker_->set_scan_continuous(true);
+  if (esp32_ble::global_ble != nullptr && esp32_ble::global_ble->is_active() &&
+      this->tracker_->get_scanner_state() == esp32_ble_tracker::ScannerState::IDLE) {
+    this->tracker_->start_scan();
+  }
+  ESP_LOGD(TAG, "BLE scanning on for capture.");
+}
+
+void Switch2Beacon::stop_scanning_() {
+  if (!this->scan_on_demand_ || this->tracker_ == nullptr)
+    return;
+  auto state = this->tracker_->get_scanner_state();
+  if (state == esp32_ble_tracker::ScannerState::RUNNING || state == esp32_ble_tracker::ScannerState::FAILED) {
+    this->tracker_->stop_scan();
+  } else {
+    // Idle or stopping: just don't restart. A scan that is still starting can't be stopped yet,
+    // so check back once it has come up.
+    this->tracker_->set_scan_continuous(false);
+    if (state == esp32_ble_tracker::ScannerState::STARTING) {
+      this->set_timeout(TIMEOUT_SCAN_STOP, 2000, [this]() {
+        if (!this->capturing_ && this->tracker_->get_scanner_state() == esp32_ble_tracker::ScannerState::RUNNING)
+          this->tracker_->stop_scan();
+      });
+    }
+  }
+  ESP_LOGD(TAG, "BLE scanning off.");
 }
 
 // ---------------------------------------------------------------------------

@@ -5,6 +5,8 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
+
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
@@ -47,6 +49,9 @@ class Switch2Beacon : public Component {
     this->adv_interval_max_ = max;
   }
   void set_auto_capture(bool auto_capture) { this->auto_capture_ = auto_capture; }
+  void set_tracker(esp32_ble_tracker::ESP32BLETracker *tracker) { this->tracker_ = tracker; }
+  /// Only run the BLE scanner while capturing (frees the shared radio for Wi-Fi and the wake).
+  void set_scan_on_demand(bool on_demand) { this->scan_on_demand_ = on_demand; }
   void set_legacy_keys(uint32_t mac_key, uint32_t payload_key) {
     this->legacy_mac_key_ = mac_key;
     this->legacy_payload_key_ = payload_key;
@@ -112,6 +117,8 @@ class Switch2Beacon : public Component {
   void build_adv_();
   void burst_(uint8_t remaining);
   void publish_status_(const char *status);
+  void start_scanning_();
+  void stop_scanning_();
 
   // config
   uint8_t wake_flag_{0x81};
@@ -122,6 +129,8 @@ class Switch2Beacon : public Component {
   uint16_t adv_interval_min_{0x0020};  // 20 ms
   uint16_t adv_interval_max_{0x0040};  // 40 ms
   bool auto_capture_{true};
+  bool scan_on_demand_{true};
+  esp32_ble_tracker::ESP32BLETracker *tracker_{nullptr};
   uint32_t legacy_mac_key_{0};
   uint32_t legacy_payload_key_{0};
 #ifdef USE_TEXT_SENSOR

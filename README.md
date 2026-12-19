@@ -192,6 +192,7 @@ Override any of these in your base config's `substitutions:` block — your valu
 | `adv_interval_min` / `adv_interval_max` | `20ms` / `40ms` | Advert spacing within a burst (20 ms–10.24 s). Lower = more packets per burst |
 | `capture_timeout` | `60s` | How long a capture attempt scans before giving up |
 | `scan_active` | `false` | BLE scan mode; set `true` if capture never triggers (see Troubleshooting) |
+| `scan_only_when_capturing` | `true` | Run the BLE scanner only during capture, freeing the shared radio for Wi‑Fi and the wake. Set `false` if the board also runs `bluetooth_proxy` |
 | `auto_capture` | `true` | Auto‑capture on first boot when nothing is saved (see below) |
 | `hide_advanced` | `true` | Hide the advanced/destructive controls by default (see below) |
 

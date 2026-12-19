@@ -21,6 +21,10 @@ substitutions:
   # BLE scan mode. "false" = passive (lower power). If capture never triggers,
   # your Joy-Con may only expose its data in a scan response - try "true".
   scan_active: "false"
+  # Only run the BLE scanner while capturing. On the classic ESP32, Wi-Fi and
+  # Bluetooth share one radio, so idle scanning costs Wi-Fi airtime. Set
+  # "false" if this board also runs bluetooth_proxy or other BLE trackers.
+  scan_only_when_capturing: "true"
   # Auto-capture: when "true", the device starts capturing by itself on boot
   # whenever no Joy-Con is saved yet - so first-time setup needs no manual
   # toggle. Set to "false" to require the Capture Mode switch every time.
@@ -71,6 +75,7 @@ switch2:
   advertising_interval_max: ${adv_interval_max}
   capture_timeout: ${capture_timeout}
   auto_capture: ${auto_capture}
+  scan_only_when_capturing: ${scan_only_when_capturing}
   status: wake_status
 
 binary_sensor:
