@@ -3,6 +3,27 @@
 All notable changes are documented here. This project uses [semantic versioning](https://semver.org/).
 See the [GitHub releases](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/releases) for the full notes.
 
+## [3.0.0](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/releases/tag/v3.0.0)
+- **Fix: captured Joy‑Con lost on reboot** ([#11](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/issues/11)).
+  The capture rebooted with `esp_restart()` before ESPHome's deferred preference write reached
+  flash. The capture is now committed to NVS immediately, and the reboot is a deferred
+  `safe_reboot()`. Storage matches [#10](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/pull/10),
+  so devices that ran that fix keep their capture; a v2 capture that did persist is migrated once.
+- **Refactor:** capture, storage, MAC spoof and the wake sequence moved out of YAML lambdas into a
+  `Switch2Beacon` component. The package is now just entities wired to `id(switch2_beacon)`.
+  Entity names and substitutions are unchanged, so Home Assistant entity IDs stay the same.
+- MAC spoof now runs in the component's `setup()` ahead of `esp32_ble`, not in `on_boot`.
+- Wake no longer blocks: bursts run on the scheduler, and a second press while waking is ignored.
+- Capture no longer blocks the BLE callback with `delay()`, uses `address_uint64()` instead of
+  string round‑tripping, warns if the Joy‑Con advertised from a non‑public address, and
+  validates the saved MAC/payload on load (hex‑checked, exact length).
+- **Clear Saved Data** also uses `safe_reboot()`, so the wipe is guaranteed to stick.
+- Capture Mode's state follows the component, so it turns itself off on capture or timeout.
+- Docs: triggering the wake over HTTP (`web_server`) without Home Assistant.
+- **Breaking (custom configs only):** the `switch2::spoof_bt_mac()`/`prepare_wake_adv()`/
+  `arm_wake()` free functions and the `saved_*` globals are gone; call
+  `id(switch2_beacon).wake()` etc. instead. Configs that just import the package need no changes.
+
 ## [2.5.0](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/releases/tag/v2.5.0)
 - **Docs compliance / no more `secrets.yaml`.** ESPHome forbids `!secret` in remote packages,
   so the shared config no longer bakes in Wi‑Fi. The device now provisions Wi‑Fi at runtime
