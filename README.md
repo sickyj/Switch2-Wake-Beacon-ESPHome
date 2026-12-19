@@ -34,6 +34,8 @@ This project is an ESPHome adaptation of that work — full credit for the hard 
 - [Install](#-install)
 - [How to use](#-how-to-use)
 - [Home Assistant entities](#home-assistant-entities)
+- [Automations](#-automations)
+- [Waking without Home Assistant](#-waking-without-home-assistant)
 - [Repository layout](#-repository-layout)
 - [Troubleshooting](#-troubleshooting)
 - [FAQ](#-faq)
@@ -63,9 +65,9 @@ flowchart TD
         E --> F[Spoof the ESP32's BT MAC<br/>to the Joy-Con MAC]
     end
     subgraph Wake["📡 Wake (on demand)"]
-        F --> G[Press Wake Switch 2]
-        G --> H[Build 31-byte advert<br/>set byte 16 = 0x81 wake flag]
-        H --> I[Broadcast 3 short bursts]
+        F --> H[Build 31-byte advert once<br/>byte 16 = 0x81 wake flag]
+        H --> G[Press Wake Switch 2]
+        G --> I[Broadcast 3 short bursts]
         I --> J[🎮 Switch 2 powers on]
     end
 ```
@@ -107,7 +109,7 @@ esp32:
   board: esp32dev      # ← set your ESP32 board
 
 packages:
-  switch2_wake: github://sickyj/Switch2-Wake-Beacon-ESPHome/esp-home.yaml@v2.5.0
+  switch2_wake: github://sickyj/Switch2-Wake-Beacon-ESPHome/esp-home.yaml@v3.0.0
 ```
 
 Click **Install** and flash it over USB.
@@ -154,25 +156,25 @@ add just these two blocks:
 
 ```yaml
 external_components:
-  - source: github://sickyj/Switch2-Wake-Beacon-ESPHome@v2.5.0
+  - source: github://sickyj/Switch2-Wake-Beacon-ESPHome@v3.0.0
 
 packages:
   switch2_wake:
     url: https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome
     files: [switch2_master.yaml]
-    ref: v2.5.0
+    ref: v3.0.0
     refresh: 1d
 ```
 </details>
 
 > [!TIP]
-> **Updates & pinning.** `@v2.5.0` pins to a release (stable); use `@main` for the latest.
+> **Updates & pinning.** `@v3.0.0` pins to a release (stable); use `@main` for the latest.
 > The project also ships a `dashboard_import`, so the ESPHome dashboard can offer one‑click
 > **adopt** and flag new versions when the project version bumps.
 
 > [!NOTE]
 > **Why esp‑idf, and where's the C++?** The Arduino BLE stack can't do the raw advertising +
-> hardware MAC spoof this needs, so esp‑idf is required. The `esp_mac.h` call lives in a tiny
+> hardware MAC spoof this needs, so esp‑idf is required. The logic lives in an
 > [external component](components/switch2) — which is how the C++ ships over a `github://`
 > source with no local file. And because ESPHome forbids `!secret` in remote packages, this
 > project provisions Wi‑Fi at runtime instead of baking it in.
@@ -185,8 +187,12 @@ Override any of these in your base config's `substitutions:` block — your valu
 |---|---|---|
 | `wake_flag_byte` | `0x81` | Byte 16, the wake‑trigger flag |
 | `wake_bursts` | `3` | Number of advertisement bursts sent per wake |
+| `burst_duration` | `700ms` | How long each burst advertises |
+| `burst_gap` | `150ms` | Pause between bursts |
+| `adv_interval_min` / `adv_interval_max` | `20ms` / `40ms` | Advert spacing within a burst (20 ms–10.24 s). Lower = more packets per burst |
 | `capture_timeout` | `60s` | How long a capture attempt scans before giving up |
 | `scan_active` | `false` | BLE scan mode; set `true` if capture never triggers (see Troubleshooting) |
+| `scan_only_when_capturing` | `true` | Run the BLE scanner only during capture, freeing the shared radio for Wi‑Fi and the wake. Set `false` if the board also runs `bluetooth_proxy` |
 | `auto_capture` | `true` | Auto‑capture on first boot when nothing is saved (see below) |
 | `hide_advanced` | `true` | Hide the advanced/destructive controls by default (see below) |
 
@@ -228,12 +234,64 @@ result.
 > (**Settings → Devices → your device → +N entities not shown**), or set
 > `hide_advanced: "false"` to reveal them all at build time.
 
+## 🤖 Automations
+
+The component has native ESPHome actions, conditions and triggers, so on-device automations
+don't need lambdas. Add a `switch2:` block to *your* config; it merges with the package's.
+
+```yaml
+switch2:
+  on_wake_sent:
+    - logger.log: "Woke the Switch"
+  on_capture:            # `mac` holds the captured Joy-Con address
+    - logger.log:
+        format: "Captured %s"
+        args: ['mac.c_str()']
+  on_capture_timeout:
+    - logger.log: "No Joy-Con seen"
+
+binary_sensor:
+  - platform: gpio       # e.g. a physical button on the ESP32
+    pin: { number: GPIO0, inverted: true }
+    on_press:
+      - if:
+          condition:
+            switch2.is_ready: switch2_beacon
+          then:
+            - switch2.wake: switch2_beacon
+```
+
+| Kind | Name |
+|---|---|
+| Actions | `switch2.wake`, `switch2.start_capture`, `switch2.stop_capture`, `switch2.clear` |
+| Conditions | `switch2.is_ready`, `switch2.is_capturing` |
+| Triggers | `on_wake_start`, `on_wake_sent`, `on_capture` (`mac`), `on_capture_timeout` |
+
+`on_capture` fires just before the device reboots to apply the new MAC, so keep it short — no
+`delay:`.
+
+## 📡 Waking without Home Assistant
+
+Want a remote (e.g. an Unfolded Circle Remote 3) or a script to wake the console even when
+Home Assistant is down? Add ESPHome's web server to *your* config — it runs alongside the
+native API:
+
+```yaml
+web_server:
+  port: 80
+  version: 3
+  log: false   # skip the log stream; BLE + Wi-Fi already use most of the RAM
+```
+
+Then `POST http://<device-ip>/button/wake_switch_2/press`. If the caller is on another VLAN,
+allow it through to the device on port 80.
+
 ## 📂 Repository layout
 
 | File | Purpose |
 |---|---|
 | [`switch2_master.yaml`](switch2_master.yaml) | The wake/capture package — import this into your config |
-| [`components/switch2/`](components/switch2) | ESPHome external component: the C++ that spoofs the BT MAC (`esp_mac.h`) |
+| [`components/switch2/`](components/switch2) | ESPHome external component: capture, flash storage, BT MAC spoof and the wake bursts |
 | [`esp-home.yaml`](esp-home.yaml) | Example base config (board, Wi‑Fi, framework) showing how to wire it up |
 | [`secrets.yaml.example`](secrets.yaml.example) | *Optional* — only if you hard‑code Wi‑Fi via `!secret` instead of provisioning |
 | [`CHANGELOG.md`](CHANGELOG.md) | Version history |
@@ -244,10 +302,11 @@ result.
 | Symptom | Fix |
 |---|---|
 | **Nothing captured** | Hold **Home** on the Joy‑Con during the ~60 s capture window (automatic on first boot; or enable **Capture Mode**). Only a 24‑byte Nintendo packet (company ID `0x0553`) is saved. Power‑cycle to retry. If it still never fires, set `scan_active: "true"` (some controllers only expose their data in a scan response). |
-| **Ready stays off after capture** | The boot‑time MAC spoof failed — check the logs for a `switch2` error. **Ready** requires both a saved Joy‑Con *and* a successful spoof. |
+| **Ready stays off after capture** | Check **Wake Status** and the `switch2` log lines. If the capture didn't survive the reboot you were on v2.x — update to v3, which writes it straight to flash. Otherwise the boot‑time MAC spoof failed; **Ready** needs both a saved Joy‑Con *and* a successful spoof. |
 | **Wake does nothing** | Check both the payload and MAC sensors are populated. If empty, run capture again. |
+| **Wake only works sometimes / from close up** | Send more packets: lower `adv_interval_min`/`adv_interval_max` (e.g. `20ms`/`20ms`), lengthen `burst_duration`, or add `wake_bursts`. Moving the ESP32 closer or using an external antenna helps most. |
 | **Want to start over** | Press **Clear Saved Data** — it wipes storage and reboots to restore the real BT MAC. |
-| **Build fails on `switch2::spoof_bt_mac` / component not found** | Make sure the `external_components:` block is present (see [Install](#-install)). It supplies the C++ the package calls. |
+| **Build fails with `switch2` not found / `switch2_beacon` undeclared** | Make sure the `external_components:` block is present (see [Install](#-install)). It supplies the C++ the package calls. |
 
 ## ❓ FAQ
 
@@ -273,8 +332,11 @@ own console and controller. Nothing here is affiliated with or endorsed by Ninte
 
 - **Reverse engineering** of the Switch 2 BLE wake protocol and the 31‑byte payload
   structure: [alexvnesta/switch2controller](https://github.com/alexvnesta/switch2controller).
-- **ESPHome adaptation** (YAML packaging + C++ lambda logic): originally generated with
-  Google Gemini, then refined and verified to compile against ESP‑IDF.
+- **ESPHome adaptation** (YAML packaging + C++ component): originally generated with
+  Google Gemini, then refined with Claude and verified to compile against ESP‑IDF.
+- **Flash persistence fix**: [@icho911](https://github.com/icho911) diagnosed captures being lost
+  on reboot and proposed the NVS storage in
+  [#10](https://github.com/sickyj/Switch2-Wake-Beacon-ESPHome/pull/10), which v3 builds on.
 
 ## 📄 License
 

@@ -2,7 +2,8 @@
 #  Switch 2 Wake Beacon - ESPHome package
 #  Import this into your base config via the `packages:` block (see esp-home.yaml).
 #  Your base config must supply: wifi/api/ota/logger, esp32 board, and the
-#  esp-idf framework. This package only adds the wake/capture logic.
+#  esp-idf framework. This package adds the switch2 component and its entities;
+#  all of the capture, storage and wake logic lives in components/switch2.
 # =============================================================================
 
 # Tunables - override any of these in your own base config's `substitutions:`
@@ -10,10 +11,20 @@
 substitutions:
   wake_flag_byte: "0x81"    # byte 16: the wake-trigger flag
   wake_bursts: "3"          # number of advertisement bursts sent per wake
+  burst_duration: "700ms"   # how long each burst advertises
+  burst_gap: "150ms"        # pause between bursts
+  # Advert spacing within a burst (BLE allows 20ms-10.24s). Shorter = more
+  # packets per burst; try "20ms"/"20ms" if wakes are flaky at a distance.
+  adv_interval_min: "20ms"
+  adv_interval_max: "40ms"
   capture_timeout: "60s"    # auto-disable Capture Mode after this long
   # BLE scan mode. "false" = passive (lower power). If capture never triggers,
   # your Joy-Con may only expose its data in a scan response - try "true".
   scan_active: "false"
+  # Only run the BLE scanner while capturing. On the classic ESP32, Wi-Fi and
+  # Bluetooth share one radio, so idle scanning costs Wi-Fi airtime. Set
+  # "false" if this board also runs bluetooth_proxy or other BLE trackers.
+  scan_only_when_capturing: "true"
   # Auto-capture: when "true", the device starts capturing by itself on boot
   # whenever no Joy-Con is saved yet - so first-time setup needs no manual
   # toggle. Set to "false" to require the Capture Mode switch every time.
@@ -28,47 +39,13 @@ esphome:
   # notifications when paired with dashboard_import). Bump on each release.
   project:
     name: "sickyj.switch2_wake_beacon"
-    version: "2.5.0"
-  on_boot:
-    # Early: apply the saved MAC, and build the wake advert once so it isn't
-    # rebuilt on every wake / every burst. Both live in the switch2 external
-    # component (its .cpp includes <esp_mac.h>), so no local header is needed.
-    - priority: 250
-      then:
-        - lambda: |-
-            esphome::switch2::spoof_bt_mac(id(saved_joycon_mac));
-            esphome::switch2::prepare_wake_adv(id(saved_nintendo_payload), ${wake_flag_byte});
-    # Late: if nothing is saved yet, start capturing automatically so first-time
-    # setup is hands-off. Once a Joy-Con is saved this never runs again.
-    - priority: -100
-      then:
-        - if:
-            condition:
-              lambda: 'return ${auto_capture} && id(saved_joycon_mac).empty();'
-            then:
-              - logger.log: "No saved Joy-Con - starting automatic capture."
-              - switch.turn_on: capture_mode
+    version: "3.0.0"
 
 esp32:
   framework:
     type: esp-idf
 
-# Loads the switch2 component (compiles switch2.cpp + exposes spoof_bt_mac()).
-# The component source is provided by external_components in your base config.
-switch2:
-
-# --- SWITCH 2 WAKE & CAPTURE LOGIC ---
 esp32_ble:
-
-globals:
-  - id: saved_nintendo_payload
-    type: std::string
-    restore_value: yes
-    initial_value: '""'
-  - id: saved_joycon_mac
-    type: std::string
-    restore_value: yes
-    initial_value: '""'
 
 esp32_ble_tracker:
   scan_parameters:
@@ -76,49 +53,40 @@ esp32_ble_tracker:
     window: 30ms
     active: ${scan_active}
   on_ble_advertise:
+    # Ignored unless Capture Mode is on.
     - then:
-        - lambda: |-
-            if (id(capture_mode).state) {
-              for (auto data : x.get_manufacturer_datas()) {
-                auto native_uuid = data.uuid.get_uuid();
-                // 0x0553 is Nintendo's BLE Company ID.
-                if (native_uuid.len == 2 && native_uuid.uuid.uuid16 == 0x0553) {
-                  if (data.data.size() == 24) {
-                    std::string clean_hex = "";
-                    for(size_t i = 0; i < data.data.size(); i++) {
-                      char buf[3];
-                      sprintf(buf, "%02X", data.data[i]);
-                      clean_hex += buf;
-                    }
+        - lambda: 'id(switch2_beacon).on_advertisement(x);'
 
-                    id(saved_nintendo_payload) = clean_hex;
-                    id(saved_joycon_mac) = x.address_str();
-
-                    ESP_LOGI("BLE_CAPTURE", "SUCCESS! Payload Saved: %s", clean_hex.c_str());
-                    ESP_LOGI("BLE_CAPTURE", "SUCCESS! MAC Saved: %s", x.address_str().c_str());
-
-                    id(wake_status).publish_state("Captured Joy-Con - rebooting to apply MAC");
-                    id(capture_mode).turn_off();
-
-                    // Reboot so on_boot applies the new MAC to the radio.
-                    ESP_LOGI("BLE_CAPTURE", "Rebooting to apply hardware MAC...");
-                    delay(500);
-                    esp_restart();
-                  }
-                }
-              }
-            }
+# The beacon itself. Add your own automations from your base config, e.g.
+#   switch2:
+#     on_wake_sent:
+#       - logger.log: "Woke the Switch"
+# (actions: switch2.wake / start_capture / stop_capture / clear;
+#  conditions: switch2.is_ready / is_capturing.) Loads the saved Joy-Con, spoofs the BT MAC before the BLE
+# stack starts, and starts capture on first boot. Source comes from
+# external_components in your base config.
+switch2:
+  id: switch2_beacon
+  wake_flag: ${wake_flag_byte}
+  wake_bursts: ${wake_bursts}
+  burst_duration: ${burst_duration}
+  burst_gap: ${burst_gap}
+  advertising_interval_min: ${adv_interval_min}
+  advertising_interval_max: ${adv_interval_max}
+  capture_timeout: ${capture_timeout}
+  auto_capture: ${auto_capture}
+  scan_only_when_capturing: ${scan_only_when_capturing}
+  status: wake_status
 
 binary_sensor:
   # ON only when the device can actually wake: a Joy-Con is captured AND the
-  # boot-time MAC spoof succeeded. (If the spoof fails, this stays OFF.)
+  # boot-time MAC spoof succeeded.
   - platform: template
     name: "Ready"
     id: ready_status
     icon: "mdi:check-circle-outline"
     device_class: connectivity
-    lambda: |-
-      return esphome::switch2::can_wake();
+    lambda: 'return id(switch2_beacon).is_ready();'
 
 switch:
   - platform: template
@@ -127,42 +95,14 @@ switch:
     icon: "mdi:bluetooth-audio"
     entity_category: config           # only needed to re-capture (auto on first boot)
     disabled_by_default: ${hide_advanced}
-    optimistic: true
-    # Safety net: auto-disable after ${capture_timeout} if no Joy-Con is seen,
-    # so the device doesn't sit scanning forever.
-    on_turn_on:
-      - lambda: 'id(wake_status).publish_state("Capture Mode ON - waiting for Joy-Con...");'
-      - delay: ${capture_timeout}
-      - if:
-          condition:
-            switch.is_on: capture_mode
-          then:
-            - switch.turn_off: capture_mode
-            - lambda: |-
-                ESP_LOGW("BLE_CAPTURE", "Capture timed out - no Joy-Con found.");
-                id(wake_status).publish_state("Capture timed out - no Joy-Con found");
+    # State follows the component, so it switches itself off on capture or timeout.
+    lambda: 'return id(switch2_beacon).is_capturing();'
+    turn_on_action:
+      - switch2.start_capture: switch2_beacon
+    turn_off_action:
+      - switch2.stop_capture: switch2_beacon
 
 text_sensor:
-  - platform: template
-    name: "Saved Nintendo Payload"
-    id: captured_payload
-    icon: "mdi:memory"
-    entity_category: diagnostic       # advanced: raw captured data
-    disabled_by_default: ${hide_advanced}
-    lambda: |-
-      return id(saved_nintendo_payload);
-    update_interval: 10s
-
-  - platform: template
-    name: "Saved Joy-Con MAC"
-    id: captured_mac
-    icon: "mdi:identifier"
-    entity_category: diagnostic       # advanced: raw captured data
-    disabled_by_default: ${hide_advanced}
-    lambda: |-
-      return id(saved_joycon_mac);
-    update_interval: 10s
-
   # Human-readable status of the last action - kept visible as useful feedback.
   - platform: template
     name: "Wake Status"
@@ -171,36 +111,32 @@ text_sensor:
     entity_category: diagnostic
     update_interval: never
 
+  # The saved identity only changes across a reboot, so a slow poll is plenty.
+  - platform: template
+    name: "Saved Nintendo Payload"
+    id: captured_payload
+    icon: "mdi:memory"
+    entity_category: diagnostic       # advanced: raw captured data
+    disabled_by_default: ${hide_advanced}
+    lambda: 'return id(switch2_beacon).get_payload_hex();'
+    update_interval: 60s
+
+  - platform: template
+    name: "Saved Joy-Con MAC"
+    id: captured_mac
+    icon: "mdi:identifier"
+    entity_category: diagnostic       # advanced: raw captured data
+    disabled_by_default: ${hide_advanced}
+    lambda: 'return id(switch2_beacon).get_mac_str();'
+    update_interval: 60s
+
 button:
   - platform: template
     name: "Wake Switch 2"
     id: wake_switch
     icon: "mdi:nintendo-switch"
     on_press:
-      - lambda: |-
-          if (!esphome::switch2::can_wake()) {
-            ESP_LOGE("BLE_WAKE", "Not ready - capture a Joy-Con first (and the MAC spoof must have succeeded).");
-            id(wake_status).publish_state("Cannot wake - not ready");
-            return;
-          }
-          // Load the pre-built advert into the controller once (built at boot).
-          esphome::switch2::arm_wake();
-          ESP_LOGI("BLE_WAKE", "Broadcasting Switch 2 wake beacon (Exact Public MAC)!");
-          id(wake_status).publish_state("Broadcasting wake beacon...");
-
-      # Send ${wake_bursts} short bursts. A single advertise already re-broadcasts
-      # every ~30ms, but spaced bursts better survive a missed window on the console.
-      - repeat:
-          count: ${wake_bursts}
-          then:
-            - lambda: 'esphome::switch2::start_wake();'
-            - delay: 700ms
-            - lambda: 'esphome::switch2::stop_wake();'
-            - delay: 150ms
-
-      - lambda: |-
-          ESP_LOGI("BLE_WAKE", "Wake beacon finished.");
-          id(wake_status).publish_state("Wake beacon sent");
+      - switch2.wake: switch2_beacon
 
   - platform: template
     name: "Clear Saved Data"
@@ -209,14 +145,8 @@ button:
     entity_category: config           # advanced + destructive
     disabled_by_default: ${hide_advanced}
     on_press:
-      - lambda: |-
-          id(saved_nintendo_payload) = "";
-          id(saved_joycon_mac) = "";
-          id(wake_status).publish_state("Data cleared - rebooting to restore real MAC");
-          ESP_LOGI("CLEAR", "Cleared. Rebooting to drop the spoofed MAC...");
-      # Reboot so on_boot skips spoofing and the real hardware MAC returns.
-      - delay: 500ms
-      - lambda: 'esp_restart();'
+      # Wipes storage and reboots so the factory BT MAC comes back.
+      - switch2.clear: switch2_beacon
 
   # Boot-time MAC spoofing makes a reboot button genuinely useful.
   - platform: restart
