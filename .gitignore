@@ -13,3 +13,6 @@ esp-home.ci.yaml
 .DS_Store
 Thumbs.db
 *.swp
+
+# Python bytecode (from local esphome config runs)
+__pycache__/
